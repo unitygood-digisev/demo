@@ -1,0 +1,8 @@
+# 資料與紀錄不進 git（含 API 回應、內部案件檔）
+data/**
+!data/**/
+!data/**/.gitkeep
+logs/*
+!logs/.gitkeep
+__pycache__/
+.env
