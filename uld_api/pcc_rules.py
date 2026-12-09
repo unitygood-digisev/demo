@@ -22,10 +22,25 @@ MODE_TABLE = [
 ]
 
 
+def _spans(t: str, kw: str) -> list[tuple[int, int]]:
+    return [(m.start(), m.start() + len(kw)) for m in re.finditer(re.escape(kw), t)]
+
+
 def match_rows(title: str) -> list[int]:
-    """回傳案名命中的對照表列號（由上往下）。比對前去除空白，英文不分大小寫。"""
+    """回傳案名命中的對照表列號（由上往下）。比對前去除空白，英文不分大小寫。
+
+    2026-12-09 核定：某列關鍵字若每次出現都被上方已命中列的關鍵字完整包含
+    （例如「成效評估」中的「評估」），該列不算命中。
+    """
     t = re.sub(r"\s+", "", title or "").upper()
-    return [row for row, kws, _, _ in MODE_TABLE if any(k.upper() in t for k in kws)]
+    rows, taken = [], []          # taken：上方已命中列的關鍵字所佔位置
+    for row, kws, _, _ in MODE_TABLE:
+        spans = [sp for k in kws for sp in _spans(t, k.upper())]
+        free = [sp for sp in spans if not any(a <= sp[0] and sp[1] <= b for a, b in taken)]
+        if free:
+            rows.append(row)
+            taken.extend(spans)
+    return rows
 
 
 def decide_mode(title: str) -> dict:
@@ -72,6 +87,6 @@ def extract_procurement(note: str) -> dict:
 
 if __name__ == "__main__":
     for t in ["114年度旅行業永續發展輔導計畫", "113年度原住民族產業人才培育計畫",
-              "機關溫室氣體盤查及查證服務", "某計畫成效評估", "GSTC 國際標準推廣"]:
+              "機關溫室氣體盤查及查證服務", "某計畫成效評估", "113年度社會影響力評估與規劃", "勞工訓練推廣計畫", "GSTC 國際標準推廣"]:
         print(t, decide_mode(t))
     print(extract_procurement("決標方式：最有利標；招標方式：公開招標；投標廠商家數：3"))
