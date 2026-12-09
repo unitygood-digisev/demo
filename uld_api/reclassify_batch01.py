@@ -92,6 +92,9 @@ def updates_from_rules(a) -> list[dict]:
         add("專案模式", r["專案模式"], d["mode"], f"5.1 對照表第 {d['rows'][0]} 列（命中列 {d['rows']}）")
         if d["subtype"] or d["mode"] == "M5":
             add("模式子類", r.get("模式子類", ""), d["subtype"], f"5.1 對照表第 {d['rows'][0]} 列")
+        elif (r.get("模式子類") or "").strip():
+            ups.append({"列號": r.get("列號", ""), "專案ID": r["專案ID"], "欄位": "模式子類",
+                        "原值": r["模式子類"], "新值": "", "理由": f"模式改為 {d['mode']}，子類僅 M5 使用，清空"})
     for field, key in PROC_FIELDS:
         add(field, r.get(field, ""), proc[key], "由備註抽出")
     # 信心等級：只命中一列且備註沒有推估字樣 → A；原為 C 保留交人工
