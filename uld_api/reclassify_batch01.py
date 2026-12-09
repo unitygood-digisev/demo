@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import re
 from collections import Counter
 from datetime import date
 
@@ -24,9 +25,16 @@ OUT = ROOT / "data" / "out"
 SYSTEM = (ROOT / "prompts" / "system_pcc_v2.1.txt").read_text(encoding="utf-8")
 MODEL, MAX_TOKENS, EFFORT, TASK = "claude-sonnet-5-5", 1200, "low", "step3_reclassify"
 
-# 備註中出現這些字，代表有欄位是推估，不升為 A
 SEND_PROCUREMENT = False
-ESTIMATED = ("推定", "推估", "疑似", "機關所在地", "待確認")
+PROC_FIELDS = (("決標方式", "award_method"), ("招標方式", "tender_method"), ("投標家數", "bidder_count"))
+
+# 備註中出現這些情形，代表有欄位是推估，不升為 A（主指示：只知縣市標 B；推估欄位標 B）
+ESTIMATED = [
+    r"推定", r"推估", r"疑似", r"機關所在地", r"待確認",
+    r"只載縣市",                                   # 地點只知縣市
+    r"(北部|中部|南部|東部|離島)地區－全區", r"其他－其他",  # 區域或不明地點以全國記
+    r"延續次數依",                                 # 延續次數由相似案名推得
+]
 
 USER_TMPL = """這是試點批次01 已寫入主資料表的一筆專案。當時對照表尚未核定，模式一律標 B。
 請依目前規則檢查，只回傳需要修改的欄位與理由。原始公告欄位已不在手邊，只能依案名與備註判斷；無法判斷的欄位不要改。
@@ -54,6 +62,10 @@ def analyse(rows):
     for r in rows:
         d = decide_mode(r["專案名稱"])
         proc = extract_procurement(r.get("備註", ""))
+        # 主資料表已有的採購欄位優先，空白時才用備註抽出的值
+        for field, key in PROC_FIELDS:
+            if (r.get(field) or "").strip():
+                proc[key] = r[field].strip()
         why = []
         if d["status"] == "none":
             why.append("對照表都沒命中")
@@ -80,11 +92,11 @@ def updates_from_rules(a) -> list[dict]:
         add("專案模式", r["專案模式"], d["mode"], f"5.1 對照表第 {d['rows'][0]} 列（命中列 {d['rows']}）")
         if d["subtype"] or d["mode"] == "M5":
             add("模式子類", r.get("模式子類", ""), d["subtype"], f"5.1 對照表第 {d['rows'][0]} 列")
-    for field, key in (("決標方式", "award_method"), ("招標方式", "tender_method"), ("投標家數", "bidder_count")):
-        add(field, "", proc[key], "由備註抽出")
+    for field, key in PROC_FIELDS:
+        add(field, r.get(field, ""), proc[key], "由備註抽出")
     # 信心等級：只命中一列且備註沒有推估字樣 → A；原為 C 保留交人工
     conf = r["信心等級"].strip()
-    if conf == "B" and d["status"] == "single" and not any(w in r.get("備註", "") for w in ESTIMATED):
+    if conf == "B" and d["status"] == "single" and not any(re.search(w, r.get("備註", "")) for w in ESTIMATED):
         add("信心等級", conf, "A", f"對照表只命中第 {d['rows'][0]} 列，備註無推估欄位")
     return ups
 

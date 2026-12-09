@@ -65,7 +65,7 @@ TENDER_METHODS = ["公開招標", "選擇性招標", "限制性招標", "公開�
 
 _RE_AWARD = re.compile(r"決標方式\s*[:：]?\s*(" + "|".join(map(re.escape, AWARD_METHODS)) + ")")
 _RE_TENDER = re.compile(r"招標方式\s*[:：]?\s*(" + "|".join(map(re.escape, sorted(TENDER_METHODS, key=len, reverse=True))) + ")")
-_RE_BIDDERS = re.compile(r"投標(?:廠商)?家數\s*[:：]?\s*(\d+)\s*家?")
+_RE_BIDDERS = re.compile(r"投標(?:廠商)?(?:家數\s*[:：]?\s*(\d+)|\s*(\d+)\s*家)")
 
 
 def extract_procurement(note: str) -> dict:
@@ -81,7 +81,7 @@ def extract_procurement(note: str) -> dict:
     else:
         out["tender_method"] = next((t for t in sorted(TENDER_METHODS, key=len, reverse=True) if t in note), "")
     if m := _RE_BIDDERS.search(note):
-        out["bidder_count"] = m.group(1)
+        out["bidder_count"] = m.group(1) or m.group(2)
     return out
 
 

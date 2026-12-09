@@ -261,19 +261,27 @@ def official_url(rec: dict) -> str:
 
 # ---------------- 去重 ----------------
 
+def serial(filename: str) -> str:
+    """公告檔名 BDM-1-70206279 → 公告序號 70206279。"""
+    m = re.search(r"(\d+)$", (filename or "").replace(".xml", ""))
+    return m.group(1) if m else ""
+
+
 def load_batch01() -> set[str]:
+    """回傳批次01 已收錄的鍵：公告序號（主資料表官方網址中的 fn 或 pk），以及 案號|決標日期（若有）。"""
     if not BATCH01.exists():
         print(f"⚠ 找不到 {BATCH01}，不做批次01 去重", file=sys.stderr)
         return set()
     keys = set()
     with open(BATCH01, encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
-            case = (r.get("案號") or r.get("job_number") or "").strip()
-            d = (r.get("決標日期") or r.get("award_date") or "").strip()
-            d = roc_to_iso(d) if "/" in d and len(d.split("/")[0]) <= 3 else d.replace("/", "-")
+            if s := (r.get("公告序號") or serial(r.get("公告檔名", ""))).strip():
+                keys.add(f"SN:{s}")
+            case = (r.get("案號") or "").strip()
             if case:
+                d = (r.get("決標日期") or "").strip()
+                d = roc_to_iso(d) if "/" in d and len(d.split("/")[0]) <= 3 else d.replace("/", "-")
                 keys.add(f"{case}|{d}")
-                keys.add(f"{case}|")  # 只有案號時也能比對
     return keys
 
 
@@ -323,7 +331,12 @@ def run_block(api: Api, block: str, kws: list[dict], batch01: set[str], seen: se
                 stats["filtered"]["金額未達40萬"] += 1; continue
             award_date = roc_to_iso(field(det, "決標日期")) or (rec_date(t) or rec_date(r)).isoformat()
             rkey = f"{job}|{award_date}"
-            if rkey in batch01 or (f"{job}|" in batch01 and not award_date):
+            ttype0 = rec_type(t)
+            is_change = "更正" in ttype0 or "變更" in ttype0
+            same_tender = {f"SN:{serial(c.get('filename', ''))}" for c in cands}
+            # 同一則公告已收錄 → 剔除；同案其他決標公告已收錄、這則又不是更正或變更 → 也剔除
+            if rkey in batch01 or f"SN:{serial(t.get('filename', ''))}" in batch01 \
+                    or (not is_change and same_tender & batch01):
                 stats["dup01"] += 1; continue
             if rkey in seen:
                 stats["dup_run"] += 1; continue
@@ -362,7 +375,7 @@ def write_log(log: dict, api: Api, blocks: list[str], counts: dict):
              f"- 執行日期：{TODAY.isoformat()}",
              "- 來源：政府電子採購網決標公告，經 g0v 採購網鏡像 API（https://pcc-api.openfun.app）擷取",
              "- 篩選：標的分類含「勞務」；總決標金額 ≥ 400,000 元；同一案多則公告只留最新一則；"
-             "案號＋決標日期已在 batch01_case_ids.csv 者剔除",
+             "公告序號（或案號＋決標日期）已在 batch01_case_ids.csv 者剔除",
              "- 自然人得標者名稱記「個人」、統編留空；聯絡人、電話、Email、地址欄位不保存",
              f"- API 請求次數（不含快取）：{api.calls}", ""]
     for b in blocks:

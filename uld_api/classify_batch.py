@@ -222,24 +222,24 @@ def cmd_build(args):
     if (RAW / "batch01_projects.csv").exists():
         with open(RAW / "batch01_projects.csv", encoding="utf-8-sig") as f:
             for r in csv.DictReader(f):
-                batch01_names[r["專案名稱"].strip()] = r["專案ID"]
+                batch01_names[r["專案名稱"].strip()] = r["專案ID"]   # 契約變更比對用
 
     projects, orgs, funding, porg, unmatched, changes_to_batch01 = [], {}, [], [], [], []
     by_name: dict[tuple, dict] = {}     # (機關代碼, 案名) → 專案列
     gaps = []
 
-    def org_id(name, tax_id, agency_code, org_type, subtype, note):
+    def org_id(name, tax_id, agency_code, org_type, subtype, note, url=""):
         key = tax_id or agency_code or f"NAME:{name}"
         if name == "個人":
             key = "個人"
-        if key in org_idx:
-            oid = org_idx[key]
-        else:
-            oid = ids.next("O-", 6)
-            org_idx[key] = oid
+        if key in org_idx:          # 已在既有組織表或本批已建立 → 沿用，不重複輸出
+            return org_idx[key]
+        oid = ids.next("O-", 4)
+        org_idx[key] = oid
         if oid not in orgs:
             orgs[oid] = {"組織ID": oid, "組織名稱": name, "統一編號": tax_id, "機關代碼": agency_code,
-                         "組織類型": org_type, "組織子類": subtype, "備註": note}
+                         "組織類型": org_type, "組織子類": subtype, "規模": "未知", "所在鄉鎮代碼": "",
+                         "來源網址或檔名（含頁碼）": url, "備註": note}
         return oid
 
     # 先處理一般公告，再處理契約變更（才能找到原案）
@@ -283,29 +283,35 @@ def cmd_build(args):
             "專案模式": p.get("mode", ""), "模式子類": p.get("mode_subtype", ""),
             "議題代碼": ";".join(p.get("issues") or []),
             "產出指標": p.get("output_indicator", ""), "成果指標": p.get("outcome_indicator", ""),
-            "總金額": amount, "決標方式": p.get("award_method") or rec.get("決標方式", ""),
+            "總金額（新台幣）": amount, "資金類型": "公部門主導", "決標方式": p.get("award_method") or rec.get("決標方式", ""),
             "招標方式": p.get("tender_method") or rec.get("招標方式", ""),
             "投標家數": p.get("bidder_count") if p.get("bidder_count") is not None else rec.get("投標廠商家數", ""),
-            "來源代碼": "PCC", "來源編號": k, "來源網址": rec.get("公告網址", ""),
-            "信心等級": p.get("confidence", ""), "備註": p.get("note", ""),
+            "來源": "PCC", "來源編號": k, "來源網址或檔名": rec.get("公告網址", ""),
+            "信心等級": p.get("confidence", ""),
+            "備註": "；".join(x for x in [p.get("note", ""), "資料經 pcc-api.openfun.app 擷取，可依官方公告網址回查"] if x),
             "命中列": ",".join(map(str, p.get("mode_rows_hit") or [])),
         }
         projects.append(row)
         by_name[(agency, name)] = row
 
         b = p.get("buyer") or {}
-        buyer_id = org_id(b.get("name") or rec.get("機關名稱", ""), "", agency, b.get("org_type", "政府"), "", b.get("note", ""))
-        porg.append({"專案ID": pid, "組織ID": buyer_id, "角色": "委託機關", "備註": ""})
-        funding.append({"資金事件ID": ids.next("F-", 6), "專案ID": pid, "出資組織ID": buyer_id,
-                        "金額": amount, "年度": year, "來源類型": "政府採購", "工具": "採購契約",
-                        "回報期待": "無", "信心等級": p.get("confidence", ""), "備註": ""})
+        url = rec.get("公告網址", "")
+        buyer_id = org_id(b.get("name") or rec.get("機關名稱", ""), "", agency, b.get("org_type", "政府"), "",
+                          b.get("note", "") or (f"機關代碼 {agency}" if agency else ""), url)
+        porg.append({"專案ID": pid, "組織ID": buyer_id, "角色": "出資", "是否在地": "", "來源": "PCC",
+                     "來源網址或檔名（含頁碼）": url})
+        funding.append({"事件ID": ids.next("F-", 4), "專案ID": pid, "出資組織ID": buyer_id,
+                        "金額（新台幣）": amount, "來源類型": "公部門", "工具": "採購", "報酬預期": "無",
+                        "年度": year, "信心等級": p.get("confidence", ""), "來源": "PCC",
+                        "來源網址或檔名（含頁碼）": url, "備註": "總決標金額"})
         for w in p.get("winners") or []:
             wname = w.get("name") or ""
             tid = w.get("tax_id") or ""
             if not re.fullmatch(r"\d{8}", tid):
                 wname, tid = ("個人", "") if wname in ("", "個人") or not tid else (wname, "")
-            wid = org_id(wname, tid, "", w.get("org_type", ""), w.get("org_subtype", ""), w.get("note", ""))
-            porg.append({"專案ID": pid, "組織ID": wid, "角色": "得標廠商", "備註": ""})
+            wid = org_id(wname, tid, "", w.get("org_type", ""), w.get("org_subtype", ""), w.get("note", ""), url)
+            porg.append({"專案ID": pid, "組織ID": wid, "角色": "執行", "是否在地": "", "來源": "PCC",
+                         "來源網址或檔名（含頁碼）": url})
 
     def dump(name, rows, fields=None):
         fields = fields or SCHEMA.get(name) or (list(rows[0].keys()) if rows else [])
