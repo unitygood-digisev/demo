@@ -30,6 +30,7 @@ INK, MUTED, LINE, BRAND, BRAND2, PAPER = (
     "#FFFFFF",
 )
 SOFT = "#F3F7F5"
+DEFAULT_FOOTER = "本郵件由系統自動產生，只寄給公司內部指定同仁，請勿轉寄給客戶。"
 
 
 def wd(d: dt.date) -> str:
@@ -51,6 +52,10 @@ class Catalog:
     key_points: int = 4
     topic_note: str = ""  # 「說明」的主題分類依據；沒寫時用主管版文字
     feedback_note: str = ""  # 「說明」的回饋調整文字；沒寫時用主管版文字
+    # 2026-12 全公司版新增的開關；沒寫時＝原本行為（主管版、品牌行銷部版不受影響）
+    show_notes: bool = True  # false：不放「說明」段落，頁尾只留一行資料等級與轉寄提醒
+    show_empty_topics: bool = True  # false：從缺的主題（和整類從缺的類別）不顯示
+    footer_note: str = DEFAULT_FOOTER
 
     @classmethod
     def load(cls, config_dir: Path | None = None, name: str = "brief.yaml") -> Catalog:
@@ -65,7 +70,17 @@ class Catalog:
             key_points=int(c.get("key_points", 4)),
             topic_note=str(c.get("topic_note") or ""),
             feedback_note=str(c.get("feedback_note") or ""),
+            show_notes=_flag(c, "show_notes", name),
+            show_empty_topics=_flag(c, "show_empty_topics", name),
+            footer_note=str(c.get("footer_note") or DEFAULT_FOOTER),
         )
+
+
+def _flag(c: dict, key: str, name: str) -> bool:
+    v = c.get(key, True)
+    if not isinstance(v, bool):
+        raise ValueError(f"版面檔 {name} 的 {key} 只能寫 true 或 false（目前是「{v}」）")
+    return v
 
 
 @dataclass
@@ -85,6 +100,7 @@ class Brief:
     more: int = 0  # 超過每主題上限而沒列出的則數
     radar: list[list[str]] = field(default_factory=list)  # 研判，有給才顯示
     schedule: list[list[str]] = field(default_factory=list)  # 研判，有給才顯示
+    warnings: list[str] = field(default_factory=list)  # 不顯示「說明」時仍要列出的設定問題
 
     @property
     def topic_count(self) -> int:
@@ -172,6 +188,11 @@ def build(
             )
         b.categories.append({**cat, "topics": topics})
     b.total = shown_total
+    if not catalog.show_empty_topics:
+        b.categories = [
+            {**c, "topics": [t for t in c["topics"] if t["items"]]} for c in b.categories
+        ]
+        b.categories = [c for c in b.categories if c["topics"]]
     b.empty = sum(1 for c in b.categories for t in c["topics"] if not t["items"])
     cards = [it for c in b.categories for t in c["topics"] for it in t["items"]]
     ranked = sorted(cards, key=lambda it: -it["imp"])  # 穩定排序：同分時維持主題順序
@@ -190,9 +211,10 @@ def build(
     weekend = "含週末，" if as_of.weekday() == 0 and start < as_of else ""
     if cards:
         tops = "；".join(f"〈{it['title']}〉" for it in ranked[:3])
+        empty_part = f"（其中 {b.empty} 個從缺）" if catalog.show_empty_topics else ""
         b.headline = (
             f"本期涵蓋 {span}，{weekend}共 {b.total} 則情資，分屬 {b.topic_count} 個主題"
-            f"（其中 {b.empty} 個從缺）。重要程度最高的是：{tops}。"
+            f"{empty_part}。重要程度最高的是：{tops}。"
         )
         clients = [it for it in cards if it["topic"] == "客戶動態"]
         if clients:
@@ -223,8 +245,11 @@ def build(
     ]
     if errors:
         b.notes.append(f"本期抓取失敗的來源：{'、'.join(errors)}。")
+    b.warnings = []
     if unplaced:
-        b.notes.append(f"另有 {len(unplaced)} 則相關新聞沒有對應主題，未列出。")
+        msg = f"另有 {len(unplaced)} 則相關新聞沒有對應主題，未列出。"
+        b.notes.append(msg)
+        b.warnings.append(msg + "（設定問題，請負責人檢查版面檔與關鍵字檔的主題名稱）")
     return b
 
 
@@ -268,13 +293,17 @@ def render_text(b: Brief) -> str:
                 if it["excerpt"]:
                     out.append(f"   來源簡介：{_cut(it['excerpt'], 150)}")
                 out += [f"   連結：{it['url']}", ""]
+    if not c.show_notes:
+        out += [f"注意：{w}" for w in b.warnings]
+        out += ["", "---", f"資料等級：{b.level}｜{c.footer_note}"]
+        return "\n".join(out) + "\n"
     out += ["", "四、說明"] + [f"・{n}" for n in b.notes]
     out += [
         "",
         "---",
         f"本期共 {b.total} 則，{b.topic_count} 個主題（其中 {b.empty} 個從缺）｜"
         f"資料截至：{b.as_of.isoformat()}｜資料等級：{b.level}｜執行編號：{b.run_id}",
-        "本郵件由系統自動產生，只寄給公司內部指定同仁，請勿轉寄給客戶。",
+        c.footer_note,
     ]
     return "\n".join(out) + "\n"
 
@@ -397,9 +426,12 @@ def render_html(b: Brief) -> str:
         p.append(_table(b.schedule))
     # 主題索引
     p.append(_h2("主題索引"))
-    p.append(
-        f"<div style='font-size:13px;color:{MUTED};margin-bottom:6px'>則數以圓點表示；從缺主題以灰字標示，保留不刪。</div>"
+    index_note = (
+        "則數以圓點表示；從缺主題以灰字標示，保留不刪。"
+        if c.show_empty_topics
+        else "則數以圓點表示；只列本期有新聞的主題。"
     )
+    p.append(f"<div style='font-size:13px;color:{MUTED};margin-bottom:6px'>{index_note}</div>")
     rows = [
         f"<tr style='color:{BRAND};font-weight:800;font-size:14px'><td style='padding:6px;border-bottom:2px solid {BRAND}'>代碼</td>"
         f"<td style='padding:6px;border-bottom:2px solid {BRAND}'>主題</td><td style='padding:6px;border-bottom:2px solid {BRAND}'>則數</td>"
@@ -474,13 +506,26 @@ def render_html(b: Brief) -> str:
                         f"font-size:12px;color:{BRAND2}'>研判</span><div style='font-size:15px'>{e(it['implication'])}</div></div>"
                     )
                 p.append("</div>")
+    if not c.show_notes:
+        p.append(
+            "".join(
+                f"<div style='font-size:13.5px;margin:4px 0;color:#A0442C'>注意：{e(w)}</div>"
+                for w in b.warnings
+            )
+        )
+        p.append(
+            f"<div style='font-size:13px;color:{MUTED};margin-top:24px;border-top:1px solid {LINE};padding-top:8px'>"
+            f"資料等級：{e(b.level)}｜{e(c.footer_note)}</div>"
+        )
+        p.append("</div></body></html>")
+        return "".join(p)
     # 說明
     p.append(_h2("說明"))
     p.append("".join(f"<div style='font-size:13.5px;margin:4px 0'>{e(n)}</div>" for n in b.notes))
     p.append(
         f"<div style='font-size:13px;color:{MUTED};margin-top:10px;border-top:1px solid {LINE};padding-top:8px'>"
         f"本期共 {b.total} 則，{b.topic_count} 個主題（其中 {b.empty} 個從缺）｜資料截至 {e(b.as_of.isoformat())}｜"
-        f"資料等級：{e(b.level)}｜執行編號：{e(b.run_id)}<br>本郵件由系統自動產生，只寄給公司內部指定同仁，請勿轉寄給客戶。</div>"
+        f"資料等級：{e(b.level)}｜執行編號：{e(b.run_id)}<br>{e(c.footer_note)}</div>"
     )
     p.append("</div></body></html>")
     return "".join(p)

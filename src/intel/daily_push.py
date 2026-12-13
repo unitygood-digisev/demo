@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import yaml
 
 from intel import brief as briefmod
 from intel.pipeline import RunConfig, default_keywords_path
@@ -63,16 +66,29 @@ def apply_profile(cfg: PushConfig, name: str, config_dir: Path | None = None) ->
     missing = [k for k in need if not str(p.get(k) or "").strip()]
     if missing:
         raise ProfileError(f"版本「{name}」缺少欄位：{'、'.join(missing)}")
-    kw = cdir / str(p["關鍵字"])
-    local = kw.with_name(kw.stem + ".local.yaml")
-    cfg.keywords_path = local if local.is_file() else kw
-    if not cfg.keywords_path.is_file():
-        raise ProfileError(f"找不到版本「{name}」的關鍵字檔 {kw.name}")
     if not (cdir / str(p["版面"])).is_file():
         raise ProfileError(f"找不到版本「{name}」的版面檔 {p['版面']}")
     cfg.brief_name = str(p["版面"])
     folder = str(p["資料夾"])
     cfg.interim_dir = PROJECT_ROOT / "data" / "interim" / folder
+    files = p["關鍵字"] if isinstance(p["關鍵字"], list) else [p["關鍵字"]]
+    paths = []
+    for f in files:
+        kw = cdir / str(f)
+        local = kw.with_name(kw.stem + ".local.yaml")
+        path = local if local.is_file() else kw
+        if not path.is_file():
+            raise ProfileError(f"找不到版本「{name}」的關鍵字檔 {kw.name}")
+        paths.append(path)
+    exclude = p.get("排除主題") or []
+    if not isinstance(exclude, list):
+        raise ProfileError(f"版本「{name}」的排除主題應為清單")
+    if len(paths) == 1 and not exclude:
+        cfg.keywords_path = paths[0]
+    else:
+        cfg.keywords_path = merge_keywords(
+            paths, {str(x) for x in exclude}, cfg.interim_dir / "keywords_merged.yaml"
+        )
     cfg.out_dir = PROJECT_ROOT / "data" / "out" / folder
     cfg.kind = str(p["郵件種類"])
     cfg.recipients_env = str(p["收件人環境變數"])
@@ -83,6 +99,51 @@ def apply_profile(cfg: PushConfig, name: str, config_dir: Path | None = None) ->
             raise ProfileError(f"版本「{name}」的每主題則數應為 1 以上的整數（目前是「{n}」）")
         cfg.per_topic = n
     return str(p["名稱"])
+
+
+def merge_keywords(paths: list[Path], exclude: set[str], out: Path) -> Path:
+    """把幾份關鍵字檔合併成一份（全公司版用），寫到暫存資料夾，回傳路徑。
+
+    - 「主題」在 exclude 裡、或「類別」是客戶的整組拿掉（客戶名單屬客戶機密，不寄給全公司）。
+    - 同一個詞或同義詞在前面的檔案出現過，後面的就略過（前面的檔案優先），避免重複計分。
+    - 「不能單獨算的詞」取聯集；「輸出等級」取最高。
+    原始關鍵字檔不會被修改。
+    """
+    cls = Classifier()
+    restricted: list[str] = []
+    levels: list[str] = []
+    used: set[str] = set()
+    merged: list[dict] = []
+    fold = lambda x: unicodedata.normalize("NFKC", str(x)).casefold().strip()  # noqa: E731
+    for path in paths:
+        try:
+            top = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except (OSError, yaml.YAMLError) as e:
+            raise ProfileError(f"關鍵字檔 {path.name} 讀不到或格式錯誤：{e}") from e
+        restricted += [x for x in top.get("不能單獨算的詞") or [] if x not in restricted]
+        if top.get("輸出等級"):
+            levels.append(str(top["輸出等級"]))
+        for k in top.get("keywords") or []:
+            if not isinstance(k, dict):
+                merged.append(k)  # 格式錯誤照樣放進去，讓載入時大聲列出
+                continue
+            if str(k.get("主題") or "").strip() in exclude or str(k.get("類別")) == "客戶":
+                continue
+            term = str(k.get("詞") or "")
+            if fold(term) in used:
+                continue
+            syn = k.get("同義詞") or []
+            syn = syn if isinstance(syn, list) else [syn]
+            keep = [x for x in syn if fold(x) not in used and fold(x) != fold(term)]
+            used.update({fold(term), *(fold(x) for x in keep)})
+            merged.append({**k, "同義詞": keep})
+    data: dict = {"不能單獨算的詞": restricted, "keywords": merged}
+    if levels:
+        data["輸出等級"] = cls.highest(levels)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    head = "# 自動產生的合併關鍵字檔，不要手動修改；請改 config/ 裡的原始關鍵字檔。\n"
+    out.write_text(head + yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    return out
 
 
 @dataclass

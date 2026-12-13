@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
         cfg.offline, cfg.send = True, False
     try:
         res = run(cfg)
-    except (IntelDataError, MailError) as e:
+    except (IntelDataError, MailError, ValueError) as e:
         print(f"未執行：{e}")
         return 1
     print(res.message)

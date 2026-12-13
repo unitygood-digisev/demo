@@ -20,3 +20,16 @@ profiles:
     收件人環境變數: MAIL_TO_BRAND_MARKETING
     郵件種類: intel_daily_brand_marketing
     每主題則數: 5   # 表單勾選「每個主題列 5 則」；主管版沿用 thresholds.yaml 的 daily_mail_per_topic
+
+  # 2026-12-13 新增（階段 1d）：全公司合併版，計畫見 docs/decisions/phase1d_all_staff_push.md
+  # 關鍵字可以寫成清單：系統會把幾份檔案合併（前面的優先，重複的詞只算一次），原始檔不動。
+  # 排除主題：這些主題的關鍵字不放進全公司版；另外「類別: 客戶」的關鍵字一律不放。
+  all_staff:
+    名稱: 全公司版
+    關鍵字: [keywords.yaml, keywords_brand_marketing.yaml]
+    排除主題: [客戶動態, 標案與補助, 旅宿與會展客戶線索, 現有與目標客戶]
+    版面: brief_all_staff.yaml
+    資料夾: intel_all_staff
+    收件人環境變數: MAIL_TO_ALL_STAFF
+    郵件種類: intel_daily_all_staff
+    每主題則數: 3
