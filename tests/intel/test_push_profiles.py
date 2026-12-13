@@ -151,7 +151,7 @@ def test_all_staff_draft_has_no_notes_and_one_line_footer(tmp_path):
     for banned in ("四、說明", "蒐集範圍", "抓取失敗", "執行編號", "從缺", "主管閱讀",
                    "品牌行銷部內部閱讀", "內部敏感", "客戶機密", "副執行長", "客戶動態"):
         assert banned not in text, banned
-    for banned in (">說明<", "蒐集範圍", "執行編號", "本期從缺", "主管閱讀", "客戶機密"):
+    for banned in (">說明<", "蒐集範圍", "執行編號", "從缺", "主管閱讀", "客戶機密"):
         assert banned not in html_text, banned
 
 

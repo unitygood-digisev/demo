@@ -361,7 +361,7 @@ def render_html(b: Brief) -> str:
     p.append(
         f"<table width='100%' style='border-collapse:collapse;font-size:13px;color:{MUTED};"
         f"border-bottom:1px solid {LINE}'><tr><td style='padding:0 0 8px'>資料等級：{e(b.level)}｜{e(c.audience)}</td>"
-        f"<td align='right' style='padding:0 0 8px'>本期共 {b.total} 則・{b.topic_count} 個主題・{b.empty} 個從缺</td></tr></table>"
+        f"<td align='right' style='padding:0 0 8px'>本期共 {b.total} 則・{b.topic_count} 個主題{f'・{b.empty} 個從缺' if c.show_empty_topics else ''}</td></tr></table>"
         f"<div style='font-size:34px;font-weight:900;color:{BRAND};margin:14px 0 2px;letter-spacing:1px'>{e(c.title)}</div>"
         f"<table width='100%' style='border-collapse:collapse;font-size:13px;color:{MUTED}'><tr>"
         f"<td>{e(c.subtitle)}</td><td align='right' style='white-space:nowrap'>{e(wd(b.as_of))}</td></tr></table>"
