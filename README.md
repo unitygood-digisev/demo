@@ -124,6 +124,25 @@ sourcedraft catalog build listing.json --roots roots.json --out catalog.csv
 sourcedraft verify 初稿.md --mode internal --sources 往年.docx 自收表.docx
 ```
 
+## 在 Claude 對話中使用（技能包）
+
+不需 API 金鑰：在 claude.ai 對話中由 Claude 依同一份提示詞完成抽取與起草，計算、檢核、命名與輸出仍由本程式執行，
+輸出與 `draft`／`checklist` 指令相同（同一份事實表與初稿時逐字相同）。
+
+```bash
+python tools/build_skill.py          # 產生 dist/sourcedraft-skill.zip
+sourcedraft manual prepare --past … --survey … --client … --year … --chapter … --work work/CH5
+# Claude 寫 work/CH5/step1.json
+sourcedraft manual facts work/CH5
+# Claude 寫 work/CH5/draft_internal.md
+sourcedraft manual check work/CH5     # 有錯誤就修稿再檢核
+sourcedraft manual finish work/CH5 --out output
+sourcedraft manual checklist-prepare …／checklist-finish …   # 客戶補件清單
+sourcedraft book 各章.md … --cover 審閱說明.md --client … --year … --stage 次稿   # 全書合併
+```
+
+安裝與使用方式見 [docs/CLAUDE_CHAT.md](docs/CLAUDE_CHAT.md)；技能的操作規則在 [skill/SKILL.md](skill/SKILL.md)。
+
 ## Step 3 自動檢核項目
 
 | 檢核 | 錯誤（需修正） | 警示（需人工確認） |

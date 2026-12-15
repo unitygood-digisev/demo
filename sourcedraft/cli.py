@@ -4,6 +4,8 @@
   sourcedraft prompt  --past ... --survey ...                         只輸出組好的提示詞（貼到 Dify / Claude Project）
   sourcedraft verify  初稿.md --sources 往年.docx 自收表.docx         對既有初稿跑 Step 3 檢核
   sourcedraft demo                                                     離線跑內建範例（不呼叫 API）
+  sourcedraft manual prepare|facts|check|finish …                      對話模式：Claude 在對話中擔任模型，其餘由程式執行
+  sourcedraft manual checklist-prepare|checklist-finish …              對話模式的客戶補件清單
   sourcedraft serve                                                    啟動網頁介面
   sourcedraft adduser 帳號                                             新增／重設網頁登入帳號
 """
@@ -125,35 +127,151 @@ def cmd_demo(args: argparse.Namespace) -> int:
     return _print_run(run(inputs, llm, Path(args.out), MODES))
 
 
-def cmd_checklist(args: argparse.Namespace) -> int:
+def _write_checklist(cl, args: argparse.Namespace) -> int:
     from . import checklist
     from .export_docx import markdown_to_docx
-    from .llm import ClaudeLLM, LLMError
     from .naming import build_stem
 
-    chapters = [(c.split("=", 1)[0], Path(c.split("=", 1)[1])) for c in args.chapter]
-    depts = dict(d.split("=", 1) for d in args.dept)
-    llm = ClaudeLLM(model=args.model, effort=args.effort)
-    try:
-        cl = checklist.run(args.client, args.year, chapters, depts, llm)
-    except LLMError as exc:
-        print(f"失敗：{exc}", file=sys.stderr)
-        return 2
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    stem = build_stem(out, args.client, args.year, "", "", doc_type="客戶補件清單")
+    stem = build_stem(out, cl.client, cl.year, "", "", doc_type="客戶補件清單")
     (out / f"{stem}.json").write_text(json.dumps(checklist.to_json(cl), ensure_ascii=False, indent=1), encoding="utf-8")
     md = checklist.to_markdown(cl, due=args.due, stage=args.stage)
     (out / f"{stem}.md").write_text(md, encoding="utf-8")
-    markdown_to_docx(md, out / f"{stem}.docx", title=f"{args.client} 補件清單")
+    markdown_to_docx(md, out / f"{stem}.docx", title=f"{cl.client} 補件清單")
     checklist.to_xlsx(cl, out / f"{stem}_追蹤表.xlsx")
     print(f"附錄 {len(cl.rows)} 列 → 補件 {len(cl.items)} 項、顧問自行處理 {len(cl.consultant_only)} 列")
     for p in cl.problems:
         print(f"   ❌ {p}")
     print(f"輸出：{out / stem}.docx／.md／.json／_追蹤表.xlsx")
+    return 1 if cl.problems else 0
+
+
+def _chapters(values: list[str]) -> list[tuple[str, Path]]:
+    return [(c.split("=", 1)[0], Path(c.split("=", 1)[1])) for c in values]
+
+
+def cmd_checklist(args: argparse.Namespace) -> int:
+    from . import checklist
+    from .llm import ClaudeLLM, LLMError
+
+    depts = dict(d.split("=", 1) for d in args.dept)
+    llm = ClaudeLLM(model=args.model, effort=args.effort)
+    try:
+        cl = checklist.run(args.client, args.year, _chapters(args.chapter), depts, llm)
+    except LLMError as exc:
+        print(f"失敗：{exc}", file=sys.stderr)
+        return 2
+    code = _write_checklist(cl, args)
     for u in llm.usage:
         print(f"usage: {u}")
-    return 1 if cl.problems else 0
+    return code
+
+
+def cmd_book(args: argparse.Namespace) -> int:
+    from .export_docx import markdown_to_docx
+    from .naming import build_stem
+
+    parts = [Path(args.cover).read_text(encoding="utf-8").strip()] if args.cover else []
+    parts += [Path(c).read_text(encoding="utf-8").strip() for c in args.chapters]
+    md = "\n\n---\n\n".join(parts) + "\n"
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    stem = build_stem(out, args.client, args.year, "", args.mode, doc_type=f"{args.stage}全書")
+    (out / f"{stem}.md").write_text(md, encoding="utf-8")
+    markdown_to_docx(md, out / f"{stem}.docx", title=f"{args.client} {args.year} 永續報告書 {args.stage}")
+    print(f"{len(parts)} 份合併 → {out / stem}.docx／.md")
+    return 0
+
+
+# ---- manual mode: Claude in a chat answers the prompts, the program does everything else
+
+def _manual_errors(fn):
+    def wrapper(args: argparse.Namespace) -> int:
+        from .manual import SchemaError
+        try:
+            return fn(args)
+        except (SchemaError, FileNotFoundError, ValueError) as exc:
+            print(f"失敗：{exc}", file=sys.stderr)
+            return 2
+    return wrapper
+
+
+@_manual_errors
+def cmd_manual_prepare(args: argparse.Namespace) -> int:
+    from . import manual
+
+    instructions = args.instructions or ""
+    if args.instructions_file:
+        instructions = Path(args.instructions_file).read_text(encoding="utf-8")
+    work = Path(args.work)
+    inputs = manual.prepare(work, [Path(p) for p in args.past], [Path(p) for p in args.survey], instructions,
+                            [Path(p) for p in args.reference], args.client, args.year, args.chapter,
+                            _modes(args.mode))
+    print(f"讀入：往年完稿 {len(inputs.past_year_final_section)} 字、自收表 {len(inputs.current_year_survey_data)} 字"
+          + (f"、寫作範本 {len(inputs.reference)} 字" if inputs.reference else ""))
+    print(f"下一步（Step 1）：依 {work / 'step1_system.md'} 的規則讀 {work / 'step1_user.md'}，"
+          f"輸出符合 {work / 'step1_schema.json'} 的 JSON，存成 {work / 'step1.json'}，再執行 manual facts")
+    return 0
+
+
+@_manual_errors
+def cmd_manual_facts(args: argparse.Namespace) -> int:
+    from . import manual
+
+    work = Path(args.work)
+    sheet = manual.facts(work)
+    print(f"Step 1：{len(sheet.facts)} 筆數值、{len(sheet.calcs)} 筆計算、{len(sheet.gaps)} 個缺口、"
+          f"{len(sheet.flags)} 個檢核旗標")
+    for c in sheet.calcs:
+        if c.error:
+            print(f"   ⚠ {c.id} 無法計算：{c.error}")
+    _, modes = manual.load_inputs(work)
+    for mode in modes:
+        print(f"下一步（Step 2）：以 {work / f'step2_system_{mode}.md'} 為系統指示、"
+              f"{work / f'step2_user_{mode}.md'} 為使用者訊息，寫出章節初稿存成 {work / f'draft_{mode}.md'}")
+    print("全部寫完後執行 manual check（只檢核）或 manual finish（檢核並輸出檔案）")
+    return 0
+
+
+@_manual_errors
+def cmd_manual_check(args: argparse.Namespace) -> int:
+    from . import manual
+
+    worst = 0
+    for mode, report in manual.check(Path(args.work)).items():
+        print(f"## [{mode}]")
+        print(report.to_markdown())
+        worst = max(worst, 1 if report.errors else 0)
+    return worst
+
+
+@_manual_errors
+def cmd_manual_finish(args: argparse.Namespace) -> int:
+    from . import manual
+
+    return _print_run(manual.finish(Path(args.work), Path(args.out)))
+
+
+@_manual_errors
+def cmd_manual_checklist_prepare(args: argparse.Namespace) -> int:
+    from . import manual
+
+    work = Path(args.work)
+    rows = manual.checklist_prepare(work, _chapters(args.chapter), dict(d.split("=", 1) for d in args.dept),
+                                    args.client, args.year)
+    print(f"附錄共 {len(rows)} 列")
+    print(f"下一步：依 {work / 'checklist_system.md'} 的規則讀 {work / 'checklist_user.md'}，"
+          f"輸出符合 {work / 'checklist_schema.json'} 的 JSON，存成 {work / 'checklist_answer.json'}，"
+          "再執行 manual checklist-finish")
+    return 0
+
+
+@_manual_errors
+def cmd_manual_checklist_finish(args: argparse.Namespace) -> int:
+    from . import manual
+
+    return _write_checklist(manual.checklist_build(Path(args.work)), args)
 
 
 def cmd_catalog_build(args: argparse.Namespace) -> int:
@@ -269,6 +387,46 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--model", default=None)
     p.add_argument("--effort", default=None, choices=["low", "medium", "high", "xhigh", "max"])
     p.set_defaults(func=cmd_checklist)
+
+    p = sub.add_parser("book", help="把審閱說明與各章初稿依序合併成全書 Word")
+    p.add_argument("chapters", nargs="+", help="各章 md，依章節順序")
+    p.add_argument("--cover", help="放在最前面的審閱說明 md")
+    p.add_argument("--client", required=True)
+    p.add_argument("--year", required=True)
+    p.add_argument("--stage", default="初稿", help="初稿、次稿…，用於檔名與標題")
+    p.add_argument("--mode", default="internal")
+    p.add_argument("--out", default="output")
+    p.set_defaults(func=cmd_book)
+
+    p = sub.add_parser("manual", help="對話模式：模型步驟由 Claude（對話中）完成，計算、檢核與輸出由程式執行")
+    msub = p.add_subparsers(dest="manual_cmd", required=True)
+    q = msub.add_parser("prepare", help="讀入檔案並寫出 Step 1 提示詞")
+    _add_input_args(q)
+    q.add_argument("--work", required=True, help="工作資料夾")
+    q.set_defaults(func=cmd_manual_prepare)
+    q = msub.add_parser("facts", help="檢查 step1.json、程式驗算事實表並寫出 Step 2 提示詞")
+    q.add_argument("work")
+    q.set_defaults(func=cmd_manual_facts)
+    q = msub.add_parser("check", help="對 draft_<mode>.md 跑 Step 3 檢核（不輸出檔案）")
+    q.add_argument("work")
+    q.set_defaults(func=cmd_manual_check)
+    q = msub.add_parser("finish", help="Step 3 檢核並輸出 docx／md／檢核報告／事實表（與 draft 指令相同）")
+    q.add_argument("work")
+    q.add_argument("--out", default="output")
+    q.set_defaults(func=cmd_manual_finish)
+    q = msub.add_parser("checklist-prepare", help="收集附錄列並寫出補件清單提示詞")
+    q.add_argument("--chapter", nargs="+", required=True, help="章節代號=顧問版初稿.md")
+    q.add_argument("--dept", nargs="*", default=[], help="章節代號=建議部室")
+    q.add_argument("--client", required=True)
+    q.add_argument("--year", required=True)
+    q.add_argument("--work", required=True)
+    q.set_defaults(func=cmd_manual_checklist_prepare)
+    q = msub.add_parser("checklist-finish", help="檢查 checklist_answer.json 並輸出補件清單（與 checklist 指令相同）")
+    q.add_argument("work")
+    q.add_argument("--due", default="")
+    q.add_argument("--stage", default="初稿")
+    q.add_argument("--out", default="output")
+    q.set_defaults(func=cmd_manual_checklist_finish)
 
     p = sub.add_parser("catalog", help="專案索引：建立索引、依客戶與年度找輸入檔")
     csub = p.add_subparsers(dest="catalog_cmd", required=True)
