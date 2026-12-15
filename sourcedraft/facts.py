@@ -222,6 +222,10 @@ class FactSheet:
         nums: set[str] = set()
         for f in self.facts:
             nums |= number_variants(Decimal(str(f["value"])))
+        for f in self.flags:  # figures the program itself recomputed in a flag (e.g. 「重算 … = 44.63%」)
+            if f.origin == "程式檢核":
+                for m in re.finditer(r"\d[\d,]*\.?\d*", f.detail):
+                    nums.add(normalize_num(m.group(0)))
         for c in self.calcs:
             if c.raw is not None:
                 nums |= number_variants(c.raw)
