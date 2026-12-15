@@ -159,10 +159,10 @@ def _grouped(cl: Checklist) -> list[tuple[str, list[dict[str, Any]]]]:
             for d in order]
 
 
-def to_markdown(cl: Checklist, due: str = "") -> str:
+def to_markdown(cl: Checklist, due: str = "", stage: str = "初稿") -> str:
     must = sum(i["priority"] == "必要" for i in cl.items)
     lines = [f"# {cl.client} {cl.year} 年永續報告書　補件清單", "",
-             f"感謝貴院協助提供資料。初稿彙整後，尚有以下 {len(cl.items)} 項資料需請各單位補充或確認，"
+             f"感謝貴院協助提供資料。{stage}彙整後，尚有以下 {len(cl.items)} 項資料需請各單位補充或確認，"
              f"其中 {must} 項為永續報告書必要揭露項目。",
              "",
              f"- 報導期間：{cl.year}/1/1–{cl.year}/12/31，所有數據請以此期間為準。",
