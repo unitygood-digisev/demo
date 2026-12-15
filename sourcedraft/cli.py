@@ -36,6 +36,7 @@ def _inputs(args: argparse.Namespace) -> DraftInputs:
         current_year_survey_data=load_many([Path(p) for p in args.survey]),
         special_instructions=instructions,
         client=args.client, year=args.year, chapter=args.chapter,
+        reference=load_many([Path(p) for p in args.reference]) if getattr(args, "reference", None) else "",
     )
 
 
@@ -44,6 +45,8 @@ def _add_input_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--survey", nargs="+", required=True, help="當年自收表（docx/xlsx/pdf/md/txt，可多檔）")
     p.add_argument("--instructions", default="", help="補充要求／特殊披露重點")
     p.add_argument("--instructions-file", help="補充要求檔案")
+    p.add_argument("--reference", nargs="*", default=[],
+                   help="寫作範本（他院報告書），只參考架構與語氣，不得引用其數字與事實")
     p.add_argument("--client", default="客戶", help="客戶簡稱，用於檔名")
     p.add_argument("--year", default="", help="報導年度，用於檔名")
     p.add_argument("--chapter", default="章節", help="章節代號，例如 CH5永續職場")

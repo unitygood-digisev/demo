@@ -29,6 +29,9 @@ class DraftInputs:
     client: str = "客戶"
     year: str = ""
     chapter: str = "章節"
+    # Another organisation's report used only as a model for structure and tone. It is shown to the
+    # drafting step but never to extraction, and it does not count as a source of figures.
+    reference: str = ""
 
     def sources_text(self) -> str:
         return "\n".join([self.past_year_final_section, self.current_year_survey_data, self.special_instructions])
@@ -73,6 +76,8 @@ def build_step2(inputs: DraftInputs, mode: str, sheet: facts_mod.FactSheet | Non
     if sheet is not None:
         system += "\n\n" + _prompt("step2_fact_sheet_addendum.md").replace(
             "{{fact_sheet}}", facts_mod.render_fact_sheet(sheet))
+    if inputs.reference:
+        system += "\n\n" + _prompt("step2_reference_addendum.md").replace("{{reference}}", inputs.reference)
     return system, f"OUTPUT_MODE = {mode}。請依上述規則開始執行，直接輸出章節初稿。"
 
 
@@ -99,7 +104,7 @@ def run(inputs: DraftInputs, llm: LLM, out_dir: Path, modes: tuple[str, ...] = (
     for mode in modes:
         system, user = build_step2(inputs, mode, sheet)
         markdown = llm.draft(system, user).strip() + "\n"
-        report = verify(markdown, mode, inputs.sources_text(), sheet)
+        report = verify(markdown, mode, inputs.sources_text(), sheet, reference_text=inputs.reference)
         draft = DraftResult(mode=mode, markdown=markdown, report=report)
         if export:
             stem = build_stem(out_dir, inputs.client, inputs.year, inputs.chapter, mode)

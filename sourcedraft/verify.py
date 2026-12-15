@@ -92,12 +92,15 @@ def _parse_num(s: str) -> Decimal | None:
         return None
 
 
-def verify(draft: str, mode: str, sources_text: str, sheet: FactSheet | None = None) -> QAReport:
+def verify(draft: str, mode: str, sources_text: str, sheet: FactSheet | None = None,
+           reference_text: str = "") -> QAReport:
+    """reference_text: a model report from another organisation. A draft figure that appears there
+    but nowhere in this client's material is treated as copied, and reported as an error."""
     report = QAReport(mode=mode)
     body, appendix = split_appendix(draft)
 
     _check_calc_markers(body, report)
-    _check_traceability(body, sources_text, sheet, report)
+    _check_traceability(body, sources_text, sheet, report, reference_text)
     _check_percent_rounding(body, _source_numbers(sources_text), report)
     if mode == "client":
         _check_client(draft, appendix, report)
@@ -143,7 +146,8 @@ def _check_calc_markers(body: str, report: QAReport) -> None:
     report.stats["計算錨點數"] = count
 
 
-def _check_traceability(body: str, sources_text: str, sheet: FactSheet | None, report: QAReport) -> None:
+def _check_traceability(body: str, sources_text: str, sheet: FactSheet | None, report: QAReport,
+                        reference_text: str = "") -> None:
     known = _source_numbers(sources_text)
     if sheet is not None:
         known |= sheet.known_numbers()
@@ -167,8 +171,12 @@ def _check_traceability(body: str, sources_text: str, sheet: FactSheet | None, r
         if norm not in known and raw not in untraced:
             untraced.append(raw)
     report.stats["正文數值數"] = seen
+    reference_numbers = _source_numbers(reference_text) if reference_text else set()
     for raw in untraced:
-        report.add("warning", "數值溯源", f"正文數值「{raw}」在輸入物料與事實表中都找不到，請確認非杜撰")
+        if normalize_num(raw).lstrip("+-") in reference_numbers:
+            report.add("error", "範本數字", f"正文數值「{raw}」只出現在寫作範本（他院報告書），不在本院資料中，疑似引用他院數據")
+        else:
+            report.add("warning", "數值溯源", f"正文數值「{raw}」在輸入物料與事實表中都找不到，請確認非杜撰")
 
 
 def _check_percent_rounding(body: str, source_numbers: set[str], report: QAReport) -> None:

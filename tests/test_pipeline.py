@@ -289,3 +289,16 @@ def test_checklist_chapter_order_and_naming(tmp_path):
     assert sorted(["CH6", "序論", "CH1／CH5", "CH2"], key=K.chapter_rank) == ["序論", "CH1／CH5", "CH2", "CH6"]
     assert build_stem(tmp_path, "東華醫院", "2025", "", "", date(2026, 11, 23), doc_type="客戶補件清單") == \
         "東華醫院_2025_客戶補件清單_V1_20261123"
+
+
+def test_reference_numbers_are_flagged_and_not_extracted(inputs, step1):
+    import dataclasses
+    ref = "常春醫院 2027 年目標：志工服務時數 8,888 小時，病床 321 床。"
+    with_ref = dataclasses.replace(inputs, reference=ref)
+    assert "8,888" not in with_ref.sources_text()  # never a source of figures
+    system, _ = build_step2(with_ref, "internal", facts.compute(step1))
+    assert "寫作範本" in system and "8,888" in system
+    draft = (EX / "reference_draft_internal.md").read_text(encoding="utf-8").replace(
+        "全員完課率達 92%", "全員完課率達 92%，志工服務 8,888 小時")
+    report = verify(draft, "internal", with_ref.sources_text(), facts.compute(step1), reference_text=ref)
+    assert any(f.check == "範本數字" and "8,888" in f.detail for f in report.errors)
